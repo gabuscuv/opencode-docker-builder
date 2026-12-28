@@ -7,8 +7,13 @@ import bpy
 MCP_HOST = "127.0.0.1"
 MCP_PORT = 9876
 
-BLENDER_ADDONS_DIR = (
-    f"/opt/blender/{bpy.app.version[0]}.{bpy.app.version[1]}/scripts/addons"
+BLENDER_VERSION = f"{bpy.app.version[0]}.{bpy.app.version[1]}"
+BLENDER_INSTALL_DIR = f"/opt/blender/{bpy.app.version_string.split()[0]}"
+BLENDER_ADDONS_DIR = os.path.join(
+    BLENDER_INSTALL_DIR,
+    BLENDER_VERSION,
+    "scripts",
+    "addons",
 )
 
 print("[Sandbox] Initializing Blender...")

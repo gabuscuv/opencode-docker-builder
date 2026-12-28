@@ -7,6 +7,7 @@ export HOME="${HOME:-/home/ubuntu}"
 
 export BLENDER_PORT="${BLENDER_PORT:-9876}"
 export BLENDER_HOST="${BLENDER_HOST:-127.0.0.1}"
+BLENDER_BIN="${BLENDER_BIN:-blender-4.5}"
 RESOLUTION="${RESOLUTION:-1280x720x24}"
 
 # uv's installed tools and Python are read-only under /opt.
@@ -118,9 +119,15 @@ echo "[Xvfb] Display ready: ${DISPLAY}"
 # Blender
 # ------------------------------------------
 
-echo "[Blender] Starting Blender..."
+if ! command -v "${BLENDER_BIN}" >/dev/null 2>&1; then
+    echo "[Blender] ERROR: Blender executable not found: ${BLENDER_BIN}"
+    exit 1
+fi
 
-blender \
+echo "[Blender] Starting Blender..."
+echo "[Blender] Executable: ${BLENDER_BIN}"
+
+"${BLENDER_BIN}" \
     --factory-startup \
     --python /opt/scripts/init_blender.py \
     > /tmp/blender.log 2>&1 &

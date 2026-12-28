@@ -16,10 +16,11 @@ ARG UID=1000
 ARG GID=1000
 
 ARG OPENCODE_VERSION=2.6.7
-ARG BLENDER_VERSION=4.5.17
-ARG BLENDER_SHA256=b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d
-
+ARG BLENDER_45_VERSION=4.5.17
+ARG BLENDER_53_VERSION=5.3.1
 ARG BLENDER_MCP_VERSION=2.5.2
+ARG BLENDER_45_SHA256=b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d
+ARG BLENDER_53_SHA256=32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe
 ARG UV_VERSION=0.13.15
 
 # ------------------------------------------------------------
@@ -101,6 +102,7 @@ RUN apt-get update && \
         xvfb \
         xauth \
         x11-utils \
+        dotnet-runtime-10.0 \
     && rm -rf /var/lib/apt/lists/*
 
 # ------------------------------------------------------------
@@ -157,45 +159,94 @@ RUN uv python install 3.12 && \
     uv python find 3.12 && \
     python3 -c 'import sys; assert sys.version_info >= (3, 12), sys.version'
 
-# ------------------------------------------------------------
-# 6. Install Blender 4.5 LTS (pinned, SHA256 verified)
-# ------------------------------------------------------------
-
-RUN test -n "${BLENDER_SHA256}" || \
-        (echo "ERROR: BLENDER_SHA256 is required" && exit 1) && \
-    curl -fL \
-        "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz" \
-        -o /tmp/blender.tar.xz && \
-    echo "${BLENDER_SHA256}  /tmp/blender.tar.xz" | sha256sum -c - && \
-    tar -xf /tmp/blender.tar.xz \
-        --directory /opt/blender \
-        --strip-components=1 && \
-    rm -f /tmp/blender.tar.xz && \
-    ln -s /opt/blender/blender /usr/local/bin/blender && \
-    blender --version
 
 # ------------------------------------------------------------
-# 7. Install Blender MCP server (pinned)
-# ------------------------------------------------------------
-
-RUN uv tool install --python 3.12 \
-        "mcp-for-blender==${BLENDER_MCP_VERSION}" && \
-    mcp-for-blender --help
-
-# ------------------------------------------------------------
-# 8. Install Blender MCP addon
+# 6. Install Blender 4.5 LTS and 5.3
 # ------------------------------------------------------------
 
 RUN set -eux; \
-    BLENDER_SERIES="${BLENDER_VERSION%.*}"; \
-    ADDON_DIR="/opt/blender/${BLENDER_SERIES}/scripts/addons"; \
-    mkdir -p "${ADDON_DIR}"; \
-    BLENDERMCP_ADDONS_DIR="${ADDON_DIR}" \
-        mcp-for-blender install-addon; \
-    test -f "${ADDON_DIR}/blender_mcp.py"; \
+    test -n "${BLENDER_45_SHA256}" || \
+        (echo "ERROR: BLENDER_45_SHA256 is required" && exit 1); \
+    test -n "${BLENDER_53_SHA256}" || \
+        (echo "ERROR: BLENDER_53_SHA256 is required" && exit 1); \
+    \
+    install_blender() { \
+        version="$1"; \
+        series="$2"; \
+        checksum="$3"; \
+        archive="blender-${version}-linux-x64.tar.xz"; \
+        url="https://download.blender.org/release/Blender${series}/${archive}"; \
+        destination="/opt/blender/${version}"; \
+        \
+        mkdir -p "${destination}"; \
+        curl -fL "${url}" -o /tmp/blender.tar.xz; \
+        echo "${checksum}  /tmp/blender.tar.xz" | sha256sum -c -; \
+        tar -xf /tmp/blender.tar.xz \
+            --directory "${destination}" \
+            --strip-components=1; \
+        rm -f /tmp/blender.tar.xz; \
+        \
+        test -x "${destination}/blender"; \
+        "${destination}/blender" --version; \
+    }; \
+    \
+    install_blender \
+        "${BLENDER_45_VERSION}" \
+        "4.5" \
+        "${BLENDER_45_SHA256}"; \
+    \
+    install_blender \
+        "${BLENDER_53_VERSION}" \
+        "5.3" \
+        "${BLENDER_53_SHA256}"; \
+    \
+    ln -sfn "/opt/blender/${BLENDER_45_VERSION}/blender" \
+        /usr/local/bin/blender-4.5; \
+    ln -sfn "/opt/blender/${BLENDER_53_VERSION}/blender" \
+        /usr/local/bin/blender-5.3; \
+    \
+    ln -sfn /usr/local/bin/blender-4.5 /usr/local/bin/blender; \
+    \
+    blender-4.5 --version; \
+    blender-5.3 --version
+
+# ------------------------------------------------------------
+# 7. Install Blender MCP server
+# ------------------------------------------------------------
+
+RUN set -eux; \
+    if [ "${BLENDER_MCP_VERSION}" = "latest" ]; then \
+        uv tool install --python 3.11 mcp-for-blender; \
+    else \
+        uv tool install --python 3.11 \
+            "mcp-for-blender==${BLENDER_MCP_VERSION}"; \
+    fi; \
+    mcp-for-blender --help
+
+
+# ------------------------------------------------------------
+# 8. Install Blender MCP addon for both versions
+# ------------------------------------------------------------
+
+RUN set -eux; \
+    install_mcp_addon() { \
+        version="$1"; \
+        series="$2"; \
+        addon_dir="/opt/blender/${version}/${series}/scripts/addons"; \
+        \
+        mkdir -p "${addon_dir}"; \
+        BLENDERMCP_ADDONS_DIR="${addon_dir}" \
+            mcp-for-blender install-addon; \
+        \
+        test -f "${addon_dir}/blender_mcp.py"; \
+    }; \
+    \
+    install_mcp_addon "${BLENDER_45_VERSION}" "4.5"; \
+    install_mcp_addon "${BLENDER_53_VERSION}" "5.3"; \
+    \
     chmod -R a+rX /opt/blender
 
-ENV PATH="/opt/uv/bin:/opt/uv/tools/mcp-for-blender/bin:${PATH}"
+ENV PATH="/opt/uv/bin:${PATH}"
 
 # ------------------------------------------------------------
 # 9. Copy scripts and OpenCode config fragments
