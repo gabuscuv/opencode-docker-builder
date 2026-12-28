@@ -82,21 +82,29 @@ esac
 if [[ "${has_project}" -eq 1 ]]; then
     [[ -n "${project}" ]] || die_usage "project name must not be empty"
     if [[ "${project}" == */* || "${project}" == "." || "${project}" == ".." ]]; then
-        die_usage "project must be a single directory name under WORKSPACE_DIR"
+        die_usage "project must be a single directory name under WORKSPACE_DIR/<profile>"
     fi
+fi
 
-    workspace_dir="${WORKSPACE_DIR:-}"
-    if [[ -z "${workspace_dir}" ]]; then
-        workspace_dir="$(read_env_value WORKSPACE_DIR "${REPO_DIR}/.env")"
-    fi
-    [[ -n "${workspace_dir}" ]] || die_usage "WORKSPACE_DIR is not set"
+workspace_dir="${WORKSPACE_DIR:-}"
+if [[ -z "${workspace_dir}" ]]; then
+    workspace_dir="$(read_env_value WORKSPACE_DIR "${REPO_DIR}/.env")"
+fi
+[[ -n "${workspace_dir}" ]] || die_usage "WORKSPACE_DIR is not set"
 
-    if [[ "${workspace_dir}" != /* ]]; then
-        workspace_dir="${REPO_DIR}/${workspace_dir}"
-    fi
+if [[ "${workspace_dir}" != /* ]]; then
+    workspace_dir="${REPO_DIR}/${workspace_dir}"
+fi
 
-    [[ -d "${workspace_dir}/${project}" ]] || \
-        die_usage "project directory not found under WORKSPACE_DIR: ${project}"
+profile_workspace="${workspace_dir}/${name}"
+mkdir -p -- "${profile_workspace}" || {
+    echo "opencode-docker: cannot create profile workspace: ${profile_workspace}" >&2
+    exit 1
+}
+
+if [[ "${has_project}" -eq 1 ]]; then
+    [[ -d "${profile_workspace}/${project}" ]] || \
+        die_usage "project directory not found under WORKSPACE_DIR/${name}: ${project}"
 fi
 
 compose=(docker compose --project-directory "${REPO_DIR}")

@@ -31,6 +31,9 @@ services:
 
     networks:
       agent-internal: {}
+      opencode-supervisor:
+        aliases:
+          - opencode-blender
 
     environment:
       HOME: /home/ubuntu
@@ -66,7 +69,7 @@ services:
 
     volumes:
       - type: bind
-        source: ${WORKSPACE_DIR}
+        source: ${WORKSPACE_DIR}/blender
         target: /workspace
         bind:
           create_host_path: true
@@ -221,9 +224,10 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:?Set OLLAMA_BASE_URL}
       OPENCODE_DISABLE_PROJECT_CONFIG: "1"
 
+  
     volumes:
       - type: bind
-        source: ${WORKSPACE_DIR}
+        source: ${WORKSPACE_DIR}/dotnet
         target: /workspace
         bind:
           create_host_path: true
@@ -242,6 +246,12 @@ services:
       - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
       - /home/ubuntu/.nuget:rw,nosuid,size=64m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
       - /home/ubuntu/.templateengine:rw,nosuid,size=64m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    networks: 
+      default: {}
+      opencode-supervisor:
+        aliases:
+          - opencode-dotnet
 
     cap_drop:
       - ALL
@@ -329,7 +339,7 @@ services:
 
     volumes:
       - type: bind
-        source: ${WORKSPACE_DIR}
+        source: ${WORKSPACE_DIR}/monogame
         target: /workspace
         bind:
           create_host_path: true
@@ -348,6 +358,12 @@ services:
       - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
       - /home/ubuntu/.nuget:rw,nosuid,size=64m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
       - /home/ubuntu/.templateengine:rw,nosuid,size=64m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    networks:
+      default: {}
+      opencode-supervisor:
+        aliases:
+          - opencode-monogame
 
     cap_drop:
       - ALL
@@ -414,7 +430,7 @@ services:
 
     volumes:
       - type: bind
-        source: ${WORKSPACE_DIR}
+        source: ${WORKSPACE_DIR}/python
         target: /workspace
         bind:
           create_host_path: true
@@ -429,6 +445,12 @@ services:
       - /run:rw,nosuid,size=64m,mode=755
       - /home/ubuntu/.cache:rw,nosuid,size=512m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
       - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    networks: 
+      default: {}
+      opencode-supervisor:
+        aliases:
+          - opencode-dotnet
 
     cap_drop:
       - ALL
@@ -447,13 +469,15 @@ services:
       start_period: 15s
 
 networks:
+  opencode-supervisor:
+    external: true
+    name: opencode-supervisor
   agent-internal:
     name: opencode-internal
     internal: true
     ipam:
       config:
         - subnet: 172.30.0.0/24
-
   egress:
     name: opencode-egress
     driver: bridge

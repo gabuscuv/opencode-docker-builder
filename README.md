@@ -70,19 +70,27 @@ logs, and keep `.env` out of Git). `.env` is excluded from Docker build contexts
 | `OLLAMA_BASE_URL` | Keep `http://ollama-host:11434/v1` — the hostname `ollama-host` must appear in the URL for Squid `dstdomain` ACL matching |
 | `OLLAMA_IP` | Numeric IP of the Ollama host (replaces `<OLLAMA_IP>` placeholder; `<OLLAMA_IP>` is only a placeholder for `config -q` checks) |
 | `NVIDIA_GPU_UUID` | Real GPU UUID for Blender (`nvidia-smi --query-gpu=uuid --format=csv,noheader`); `GPU-EXAMPLE` is a placeholder |
-| `WORKSPACE_DIR` | Host directory bind-mounted at `/workspace` in each service (relative paths are relative to the repo root, e.g. `./workspace`, or an absolute path) |
+| `WORKSPACE_DIR` | Base host workspace directory; each profile mounts `WORKSPACE_DIR/<profile>` at `/workspace` (relative paths are relative to the repo root, e.g. `./workspace`, or an absolute path) |
 | `OPENCODE_VERSION`, `BLENDER_VERSION`, `BLENDER_SHA256`, `BLENDER_MCP_VERSION`, `UV_VERSION` | Pinned build arguments; keep values from `env.example` unless intentionally updating pins (see `AGENTS.md`) |
 
 ### 2. Prepare workspace projects
 
-`WORKSPACE_DIR` is mounted at `/workspace`. A project passed to `scripts/opencode-docker` must be
-one existing directory name directly under `WORKSPACE_DIR`:
+Each profile has its own host workspace directory mounted at `/workspace` in its container:
+`WORKSPACE_DIR/<profile>` (`workspace/blender`, `workspace/dotnet`, `workspace/monogame`,
+`workspace/python` with the default `WORKSPACE_DIR=./workspace`). A project passed to
+`scripts/opencode-docker` must be one existing directory name directly under its profile directory:
 
 ```sh
 # With WORKSPACE_DIR=./workspace (the default in env.example):
-mkdir -p workspace/my-project
-# If WORKSPACE_DIR is another path (relative or absolute), create my-project directly inside it.
+mkdir -p workspace/blender/PROJECT_A
+mkdir -p workspace/dotnet/PROJECT_B
+# If WORKSPACE_DIR is another path (relative or absolute), create <profile>/<project> inside it.
 ```
+
+Container paths stay profile-relative: `workspace/blender/PROJECT_A` is `/workspace/PROJECT_A`
+inside `opencode-blender`, and `workspace/dotnet/PROJECT_B` is `/workspace/PROJECT_B` inside
+`opencode-dotnet`. Ensure the profile directories are writable by `HOST_UID`/`HOST_GID`; the
+wrapper script creates a missing profile directory if permissions allow.
 
 ### 3. Build and validate
 
@@ -114,18 +122,20 @@ Use the wrapper script from **any working directory**:
 Examples:
 
 ```sh
-./scripts/opencode-docker --name python demo
-./scripts/opencode-docker --name dotnet demo
-./scripts/opencode-docker --name blender demo
-./scripts/opencode-docker --name monogame demo
-./scripts/opencode-docker --name python            # no project -> /workspace
+mkdir -p workspace/blender/blender-project workspace/dotnet/dotnet-project
+mkdir -p workspace/python/python-project workspace/monogame/monogame-project
+./scripts/opencode-docker --name python python-project
+./scripts/opencode-docker --name dotnet dotnet-project
+./scripts/opencode-docker --name blender blender-project
+./scripts/opencode-docker --name monogame monogame-project
+./scripts/opencode-docker --name python            # no project -> /workspace (workspace/python)
 ```
 
 Behavior:
 
 1. Validates `--name` (one of `blender`, `dotnet`, `monogame`, `python`) and, when given, validates
    that `project` is one non-traversing directory name (`not ".", "..", or containing "/"`) that
-   exists directly under `WORKSPACE_DIR`. Bad names/projects exit with **code 2**.
+   exists directly under `WORKSPACE_DIR/<profile>`. Bad names/projects exit with **code 2**.
 2. Runs `docker compose up -d --wait opencode-<profile>` (starting required dependencies such as
    `squid` for Blender or one-shot `*-init` volume-ownership containers). Services do not publish
    host ports; they only `expose` `4096` on the Docker network.
@@ -229,6 +239,9 @@ Profile fragments (`config/{blender,dotnet,monogame,python}/opencode.json`):
   (Blender also mounts `/tmp/.X11-unix` and `shm_size: 2gb`; dotnet/monogame also mount tmpfs at
   `~/.nuget` and `~/.templateengine` so `dotnet new`/NuGet work on a read-only rootfs while the
   `~/.nuget/packages` named volume persists packages).
+- **Per-profile workspaces:** each service bind-mounts `${WORKSPACE_DIR}/<profile>` at `/workspace`,
+  so `workspace/blender`, `workspace/dotnet`, `workspace/monogame` and `workspace/python` are
+  isolated from each other on the host.
 - **Workspace and project config isolation:** `OPENCODE_DISABLE_PROJECT_CONFIG=1` is set on every
   service. Workspace `opencode.json` and workspace `.opencode/agents` are ignored, preventing a
   workspace project from overriding shared `git push` / `.env` denies. In OpenCode `2.6.7` this
