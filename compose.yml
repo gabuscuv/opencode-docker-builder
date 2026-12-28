@@ -1,0 +1,474 @@
+services:
+  opencode-blender:
+    build:
+      context: .
+      dockerfile: dockerfiles/blender/Dockerfile
+      args:
+        UID: ${HOST_UID:-1000}
+        GID: ${HOST_GID:-1000}
+        OPENCODE_VERSION: ${OPENCODE_VERSION:-2.6.7}
+        BLENDER_VERSION: ${BLENDER_VERSION:-4.5.17}
+        BLENDER_SHA256: ${BLENDER_SHA256:?Set BLENDER_SHA256}
+        BLENDER_MCP_VERSION: ${BLENDER_MCP_VERSION:-2.5.2}
+        UV_VERSION: ${UV_VERSION:-0.13.15}
+
+    container_name: opencode-blender
+    hostname: opencode-blender
+
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+
+    init: true
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+    expose:
+      - "4096"
+
+    depends_on:
+      squid:
+        condition: service_healthy
+
+    networks:
+      agent-internal: {}
+
+    environment:
+      HOME: /home/ubuntu
+      DISPLAY: ":99"
+      RESOLUTION: "1280x720x24"
+
+      OPENCODE_CLI_CONFIG_CONTENT: '{"mouse":false}'
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?Set OPENCODE_PASSWORD}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:?Set OPENCODE_API_KEY}
+      OPENCODE_MODEL: ${OPENCODE_MODEL:?Set OPENCODE_MODEL}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:?Set OLLAMA_BASE_URL}
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+
+      HTTP_PROXY: http://squid:3128
+      HTTPS_PROXY: http://squid:3128
+      http_proxy: http://squid:3128
+      https_proxy: http://squid:3128
+
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+
+      BLENDER_HOST: 127.0.0.1
+      BLENDER_PORT: "9876"
+      BLENDER_MCP_SAFE_MODE: "1"
+
+      UV_CACHE_DIR: /home/ubuntu/.cache/uv
+      UV_TOOL_DIR: /opt/uv/tools
+      UV_TOOL_BIN_DIR: /usr/local/bin
+      UV_NO_CACHE: "0"
+
+      NVIDIA_VISIBLE_DEVICES: "all"
+      NVIDIA_DRIVER_CAPABILITIES: "compute,graphics,utility"
+
+    volumes:
+      - type: bind
+        source: ${WORKSPACE_DIR}
+        target: /workspace
+        bind:
+          create_host_path: true
+
+      - blender-data:/home/ubuntu/.local/share/opencode
+      - blender-state:/home/ubuntu/.local/state/opencode
+
+      - blender-config:/home/ubuntu/.config/blender
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=2g,mode=1777
+      - /tmp/.X11-unix:rw,nosuid,nodev,noexec,size=16m,uid=0,gid=0,mode=1777
+      - /run:rw,nosuid,size=64m,mode=755
+      - /home/ubuntu/.cache:rw,nosuid,size=512m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    shm_size: 2gb
+
+    cap_drop:
+      - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${NVIDIA_GPU_UUID}"]
+              capabilities: [gpu]
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c 'import base64,os,urllib.request; o=urllib.request.build_opener(urllib.request.ProxyHandler({})); r=urllib.request.Request("http://127.0.0.1:4096/api/info",headers={"Authorization":"Basic "+base64.b64encode(("opencode:"+os.environ["OPENCODE_PASSWORD"]).encode()).decode()}); o.open(r,timeout=3).read()'
+          && test -S /tmp/.X11-unix/X99
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+    stop_grace_period: 30s
+
+  squid:
+    image: ubuntu/squid:6.6-24.04_edge@sha256:d9c34c5ab74c6dd41cf1070d9b4221aac072e67e983527ca2d41512958f77506
+    container_name: squid
+    hostname: squid
+
+    init: true
+    restart: unless-stopped
+
+    extra_hosts:
+      - "ollama-host:${OLLAMA_IP}"
+
+    networks:
+      agent-internal:
+        ipv4_address: 172.30.0.2
+      egress: {}
+
+    volumes:
+      - ./squid/squid.conf:/etc/squid/squid.conf:ro,Z
+
+    read_only: true
+
+    tmpfs:
+      - /var/spool/squid:rw,nosuid,nodev,noexec,size=128m,uid=13,gid=13,mode=0750
+      - /var/log/squid:rw,nosuid,nodev,noexec,size=64m,uid=13,gid=13,mode=0750
+      - /run:rw,nosuid,nodev,noexec,size=16m
+
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETGID
+      - SETUID
+
+    security_opt:
+      - no-new-privileges:true
+
+    healthcheck:
+      test: ["CMD", "/usr/sbin/squid", "-k", "check"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  opencode-dotnet-init:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    container_name: opencode-dotnet-init
+    user: root
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p \
+          /data/log \
+          /data/repos \
+          /state \
+          /dotnet \
+          /nuget \
+        && chown -R ${HOST_UID:-1000}:${HOST_GID:-1000} \
+          /data /state /dotnet /nuget
+    volumes:
+      - dotnet-data:/data
+      - dotnet-state:/state
+      - dotnet-home:/dotnet
+      - dotnet-nuget-packages:/nuget
+    restart: "no"
+
+  opencode-dotnet:
+    build:
+      context: .
+      dockerfile: dockerfiles/dotnet/Dockerfile
+      args:
+        UID: ${HOST_UID:-1000}
+        GID: ${HOST_GID:-1000}
+        OPENCODE_VERSION: ${OPENCODE_VERSION:-2.6.7}
+
+    container_name: opencode-dotnet
+    hostname: opencode-dotnet
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+
+    init: true
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+    working_dir: /workspace
+
+    depends_on:
+      opencode-dotnet-init:
+        condition: service_completed_successfully
+
+    expose:
+      - "4096"
+
+    extra_hosts:
+      - "ollama-host:${OLLAMA_IP}"
+
+    environment:
+      HOME: /home/ubuntu
+      DOTNET_CLI_HOME: /home/ubuntu
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?Set OPENCODE_PASSWORD}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:?Set OPENCODE_API_KEY}
+      OPENCODE_MODEL: ${OPENCODE_MODEL:?Set OPENCODE_MODEL}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:?Set OLLAMA_BASE_URL}
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+
+    volumes:
+      - type: bind
+        source: ${WORKSPACE_DIR}
+        target: /workspace
+        bind:
+          create_host_path: true
+
+      - dotnet-data:/home/ubuntu/.local/share/opencode
+      - dotnet-state:/home/ubuntu/.local/state/opencode
+      - dotnet-home:/home/ubuntu/.dotnet
+      - dotnet-nuget-packages:/home/ubuntu/.nuget/packages
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=2g,mode=1777
+      - /run:rw,nosuid,size=64m,mode=755
+      - /home/ubuntu/.cache:rw,nosuid,size=512m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.nuget:rw,nosuid,size=64m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.templateengine:rw,nosuid,size=64m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    cap_drop:
+      - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c 'import base64,os,urllib.request; r=urllib.request.Request("http://127.0.0.1:4096/api/info",headers={"Authorization":"Basic "+base64.b64encode(("opencode:"+os.environ["OPENCODE_PASSWORD"]).encode()).decode()}); urllib.request.urlopen(r,timeout=3).read()'
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  opencode-monogame-init:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    container_name: opencode-monogame-init
+    user: root
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p \
+          /data/log \
+          /data/repos \
+          /state \
+          /dotnet \
+          /nuget \
+        && chown -R ${HOST_UID:-1000}:${HOST_GID:-1000} \
+          /data /state /dotnet /nuget
+    volumes:
+      - monogame-data:/data
+      - monogame-state:/state
+      - monogame-home:/dotnet
+      - monogame-nuget-packages:/nuget
+    restart: "no"
+
+  opencode-monogame:
+    build:
+      context: .
+      dockerfile: dockerfiles/monogame/Dockerfile
+      args:
+        UID: ${HOST_UID:-1000}
+        GID: ${HOST_GID:-1000}
+        OPENCODE_VERSION: ${OPENCODE_VERSION:-2.6.7}
+
+    container_name: opencode-monogame
+    hostname: opencode-monogame
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+
+    init: true
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+    working_dir: /workspace
+
+    depends_on:
+      opencode-monogame-init:
+        condition: service_completed_successfully
+
+    expose:
+      - "4096"
+
+    extra_hosts:
+      - "ollama-host:${OLLAMA_IP}"
+
+    environment:
+      HOME: /home/ubuntu
+      DOTNET_CLI_HOME: /home/ubuntu
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?Set OPENCODE_PASSWORD}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:?Set OPENCODE_API_KEY}
+      OPENCODE_MODEL: ${OPENCODE_MODEL:?Set OPENCODE_MODEL}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:?Set OLLAMA_BASE_URL}
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+
+      NVIDIA_VISIBLE_DEVICES: "all"
+      NVIDIA_DRIVER_CAPABILITIES: "compute,utility,graphics,video"
+
+    volumes:
+      - type: bind
+        source: ${WORKSPACE_DIR}
+        target: /workspace
+        bind:
+          create_host_path: true
+
+      - monogame-data:/home/ubuntu/.local/share/opencode
+      - monogame-state:/home/ubuntu/.local/state/opencode
+      - monogame-home:/home/ubuntu/.dotnet
+      - monogame-nuget-packages:/home/ubuntu/.nuget/packages
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=2g,mode=1777
+      - /run:rw,nosuid,size=64m,mode=755
+      - /home/ubuntu/.cache:rw,nosuid,size=512m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.nuget:rw,nosuid,size=64m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.templateengine:rw,nosuid,size=64m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    cap_drop:
+      - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c 'import base64,os,urllib.request; r=urllib.request.Request("http://127.0.0.1:4096/api/info",headers={"Authorization":"Basic "+base64.b64encode(("opencode:"+os.environ["OPENCODE_PASSWORD"]).encode()).decode()}); urllib.request.urlopen(r,timeout=3).read()'
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  opencode-python:
+    build:
+      context: .
+      dockerfile: dockerfiles/python/Dockerfile
+      args:
+        UID: ${HOST_UID:-1000}
+        GID: ${HOST_GID:-1000}
+        OPENCODE_VERSION: ${OPENCODE_VERSION:-2.6.7}
+
+    container_name: opencode-python
+    hostname: opencode-python
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+
+    init: true
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+    working_dir: /workspace
+
+    expose:
+      - "4096"
+
+    extra_hosts:
+      - "ollama-host:${OLLAMA_IP}"
+
+    environment:
+      HOME: /home/ubuntu
+
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?Set OPENCODE_PASSWORD}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:?Set OPENCODE_API_KEY}
+      OPENCODE_MODEL: ${OPENCODE_MODEL:?Set OPENCODE_MODEL}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:?Set OLLAMA_BASE_URL}
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+
+      UV_CACHE_DIR: /home/ubuntu/.cache/uv
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+
+    volumes:
+      - type: bind
+        source: ${WORKSPACE_DIR}
+        target: /workspace
+        bind:
+          create_host_path: true
+
+      - python-data:/home/ubuntu/.local/share/opencode
+      - python-state:/home/ubuntu/.local/state/opencode
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=2g,mode=1777
+      - /run:rw,nosuid,size=64m,mode=755
+      - /home/ubuntu/.cache:rw,nosuid,size=512m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    cap_drop:
+      - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c 'import base64,os,urllib.request; r=urllib.request.Request("http://127.0.0.1:4096/api/info",headers={"Authorization":"Basic "+base64.b64encode(("opencode:"+os.environ["OPENCODE_PASSWORD"]).encode()).decode()}); urllib.request.urlopen(r,timeout=3).read()'
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+networks:
+  agent-internal:
+    name: opencode-internal
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+  egress:
+    name: opencode-egress
+    driver: bridge
+
+volumes:
+  blender-data:
+  blender-state:
+  blender-config:
+  dotnet-data:
+  dotnet-state:
+  dotnet-home:
+  dotnet-nuget-packages:
+  monogame-data:
+  monogame-state:
+  monogame-home:
+  monogame-nuget-packages:
+  python-data:
+  python-state:

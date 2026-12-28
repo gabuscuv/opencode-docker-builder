@@ -35,9 +35,14 @@ If a tool is missing, stop and report it.
 - `agents/*.md` -> `config/shared/agents/*.md`
 - Keep prompts, models and modes unchanged. If a key is V1 syntax or outside the merge contract,
   STOP and list it.
-- Agent frontmatter must not contain `permission`, `permissions` or `tools`. Move agent rules to
-  `agents.<name>.permissions` in the shared JSON (deny only). If an agent needs `allow` or `ask`,
+- Agent frontmatter must not contain `permission`, `permissions`, `tools` or legacy
+  `temperature`. Move agent rules to `agents.<name>.permissions` in the shared JSON (deny only;
+  V1 `bash` -> `shell`, V1 `write`/`edit`/`patch` -> `edit`). If an agent needs `allow` or `ask`,
   STOP and ask.
+- Drop `small_model`; set its model on `agents.title.model` instead.
+- Keep `default_agent` (allowed top-level key). `model` is `{env:OPENCODE_MODEL}` and Ollama
+  `settings.baseURL` is `{env:OLLAMA_BASE_URL}` (env substitution by OpenCode, not merge_config.py).
+- Blender MCP server lives at `mcp.servers.blender-mcp` (command from reference, `enabled` omitted).
 - `merge_config.py` accepts `--assets DIR`: copies `AGENTS.md` and `agents/*.md` from DIR
   into the output directory, replacing the previous set, before running CMD.
 
@@ -80,7 +85,8 @@ If a tool is missing, stop and report it.
 ## Merge contract
 
 - Fragments are strict JSON, OpenCode V2 format.
-- Top-level keys allowed: `$schema`, `model`, `providers`, `permissions`, `agents`, `mcp`.
+- Top-level keys allowed: `$schema`, `model`, `default_agent`, `providers`, `permissions`,
+  `agents`, `mcp`.
 - Objects deep-merge. Profile scalars win. Arrays replace.
 - `permissions` (last match wins): shared non-deny, then profile, then shared deny.
   Shared denies therefore cannot have exceptions.
@@ -90,20 +96,35 @@ If a tool is missing, stop and report it.
 
 ## Runtime rules
 
-- Required env: `OPENCODE_PASSWORD`, `OLLAMA_BASE_URL`.
+- Required env (`--require-env`): `OPENCODE_PASSWORD`, `OPENCODE_API_KEY`, `OPENCODE_MODEL`,
+  `OLLAMA_BASE_URL`.
 - Config is rebuilt on every start and never persisted.
 - `OPENCODE_DISABLE_PROJECT_CONFIG=1`.
-- Persist only `~/.local/share/opencode` and `~/.local/state/opencode`, per profile.
-- Non-root, build-arg UID/GID. No `privileged`, Docker socket or published ports.
+- Persist `~/.local/share/opencode` and `~/.local/state/opencode` in per-profile volumes.
+  Reference tool mounts are also preserved per profile: `blender-config` for blender;
+  `dotnet-home` and `nuget-packages` for dotnet/monogame (Phase 2).
+- Non-root, `ARG UID`/`ARG GID` everywhere (including volume directory ownership).
+  No `privileged`, Docker socket or published ports.
 - Secrets only in `.env`. Never in images, build args, JSON or logs.
 - MCP is local stdio, installed at build time. No runtime downloads by `npx`/`uvx`.
-- Blender egress goes only through Squid. `NO_PROXY` includes `localhost,127.0.0.1`.
+- Blender sits only on the `internal: true` network and egresses only through Squid.
+  `NO_PROXY=localhost,127.0.0.1`; `ollama-host` must never be in `NO_PROXY`.
+- Ollama is reached as `http://ollama-host:11434/v1` (`OLLAMA_BASE_URL`). `extra_hosts`:
+  `["ollama-host:${OLLAMA_IP}"]` goes on `squid` and on the three non-Blender services (Phase 2).
+  Squid allows Ollama via `ollama_host`/`ollama_port` before `http_access deny !Safe_ports`.
 
 ## Guardrails
 
 - No `Any`, `cast`, `# type: ignore`, `getattr`, metaclasses or dynamic imports.
 - Add no dependency the plan or reference does not name. Dev tools: pytest, ruff, pyright.
-- Pin images and tools to releases at least 14 days old. No `latest`.
+- Pin images and tools; never use `latest`.
+  - OpenCode: `2.6.7` via `https://opencode.ai/v2/install` (explicit override of the 14-day
+    rule: v2.6.7 was released 2026-12-22).
+  - Blender, `uv`, `mcp-for-blender`, and Squid (tag plus digest): releases dated 2026-12-14
+    or earlier. Selected pins: Blender `4.5.17` (2026-11-24), `uv` `0.13.15` (2026-12-12),
+    `mcp-for-blender` `2.5.2` (2026-12-08),
+    `ubuntu/squid:6.6-24.04_edge@sha256:d9c34c5ab74c6dd41cf1070d9b4221aac072e67e983527ca2d41512958f77506`
+    (2026-11-18). List any replacement version and release date before using it.
 - Do not invent OpenCode keys, env vars or package names; verify in official docs.
 - Ambiguous interface or contradictory check: STOP and ask.
 - No files or features outside `PLAN.md`.

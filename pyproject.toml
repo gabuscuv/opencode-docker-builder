@@ -1,0 +1,27 @@
+[project]
+name = "opencode-dockers"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pyright==1.1.414",
+    "ruff==0.17.7",
+]
+
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["reference"]
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+exclude = ["reference", "**/.venv", "dockerfiles/blender/init_blender.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
