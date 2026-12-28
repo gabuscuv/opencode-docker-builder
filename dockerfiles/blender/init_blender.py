@@ -1,8 +1,8 @@
-
-import bpy
-import addon_utils
 import os
 import traceback
+
+import addon_utils
+import bpy
 
 MCP_HOST = "127.0.0.1"
 MCP_PORT = 9876
@@ -17,6 +17,7 @@ print("[Sandbox] Initializing Blender...")
 # ------------------------------------------
 # CUDA configuration
 # ------------------------------------------
+
 
 def configure_cuda():
     try:
@@ -37,10 +38,7 @@ def configure_cuda():
         gpu_devices = []
 
         for device in devices:
-            print(
-                f"[CUDA] Device: {device.name}, "
-                f"type={device.type}"
-            )
+            print(f"[CUDA] Device: {device.name}, type={device.type}")
 
             device.use = device.type == "CUDA"
 
@@ -55,12 +53,10 @@ def configure_cuda():
             if scene.render.engine == "CYCLES":
                 scene.cycles.device = "GPU"
 
-        print(
-            f"[CUDA] Configured {len(gpu_devices)} CUDA device(s)."
-        )
+        print(f"[CUDA] Configured {len(gpu_devices)} CUDA device(s).")
         return True
 
-    except Exception:
+    except Exception:  # noqa: BLE001
         print("[CUDA] Configuration failed:")
         traceback.print_exc()
         return False
@@ -69,6 +65,7 @@ def configure_cuda():
 # ------------------------------------------
 # Blender MCP addon discovery
 # ------------------------------------------
+
 
 def configure_mcp_addon_paths():
     """
@@ -81,9 +78,8 @@ def configure_mcp_addon_paths():
     def custom_paths():
         paths = original_paths()
 
-        if os.path.isdir(BLENDER_ADDONS_DIR):
-            if BLENDER_ADDONS_DIR not in paths:
-                paths.insert(0, BLENDER_ADDONS_DIR)
+        if os.path.isdir(BLENDER_ADDONS_DIR) and BLENDER_ADDONS_DIR not in paths:
+            paths.insert(0, BLENDER_ADDONS_DIR)
 
         return paths
 
@@ -96,20 +92,17 @@ def configure_mcp_addon_paths():
     modules = addon_utils.modules(refresh=True)
 
     if not any(module.__name__ == "blender_mcp" for module in modules):
-        raise RuntimeError(
-            f"blender_mcp not discovered in {BLENDER_ADDONS_DIR}"
-        )
+        raise RuntimeError(f"blender_mcp not discovered in {BLENDER_ADDONS_DIR}")
 
 
 # ------------------------------------------
 # Blender MCP initialization
 # ------------------------------------------
 
+
 def configure_mcp():
-    import sys
-    import os
-    import addon_utils
     import importlib.util
+    import sys
 
     module = "blender_mcp"
 
@@ -129,19 +122,14 @@ def configure_mcp():
         print(f"[MCP] Add-on file: {addon_file}")
 
         if not os.path.isfile(addon_file):
-            raise FileNotFoundError(
-                f"Blender MCP add-on not found: {addon_file}"
-            )
+            raise FileNotFoundError(f"Blender MCP add-on not found: {addon_file}")
 
         # ------------------------------------------
         # 2. Prevent server package collision
         # ------------------------------------------
 
         for path in list(sys.path):
-            if (
-                "/uv/tools/blender-mcp/" in path
-                or "/uv/tools/mcp-for-blender/" in path
-            ):
+            if "/uv/tools/blender-mcp/" in path or "/uv/tools/mcp-for-blender/" in path:
                 sys.path.remove(path)
                 print(f"[MCP] Removed conflicting Python path: {path}")
 
@@ -179,26 +167,17 @@ def configure_mcp():
         print(f"[MCP] Import spec: {spec}")
 
         if spec is None:
-            raise RuntimeError(
-                "Python cannot resolve the blender_mcp module"
-            )
+            raise RuntimeError("Python cannot resolve the blender_mcp module")
 
         if spec.origin != addon_file:
-            raise RuntimeError(
-                f"Unexpected blender_mcp module: {spec.origin}"
-            )
+            raise RuntimeError(f"Unexpected blender_mcp module: {spec.origin}")
 
         modules = addon_utils.modules()
 
-        matches = [
-            item for item in modules
-            if item.__name__ == module
-        ]
+        matches = [item for item in modules if item.__name__ == module]
 
         if not matches:
-            raise RuntimeError(
-                "Blender addon_utils did not discover blender_mcp"
-            )
+            raise RuntimeError("Blender addon_utils did not discover blender_mcp")
 
         print(f"[MCP] Discovered add-on: {matches[0].__file__}")
 
@@ -216,32 +195,23 @@ def configure_mcp():
 
         loaded_default, loaded_state = addon_utils.check(module)
 
-        print(
-            f"[MCP] Add-on state: "
-            f"default={loaded_default}, loaded={loaded_state}"
-        )
+        print(f"[MCP] Add-on state: default={loaded_default}, loaded={loaded_state}")
 
         # ------------------------------------------
         # 6. Verify registration
         # ------------------------------------------
 
-        addon_preferences = (
-            bpy.context.preferences.addons.get(module)
-        )
+        addon_preferences = bpy.context.preferences.addons.get(module)
 
         print(f"[MCP] Preferences entry: {addon_preferences}")
 
         if not loaded_state or addon_preferences is None:
-            raise RuntimeError(
-                "Blender MCP add-on failed to load or register"
-            )
+            raise RuntimeError("Blender MCP add-on failed to load or register")
 
         addon = sys.modules.get(module)
 
         if addon is None:
-            raise RuntimeError(
-                "Blender MCP module missing from sys.modules"
-            )
+            raise RuntimeError("Blender MCP module missing from sys.modules")
 
         print(f"[MCP] Loaded module: {addon.__file__}")
 
@@ -257,7 +227,7 @@ def configure_mcp():
 
         return True
 
-    except Exception:
+    except Exception:  # noqa: BLE001
         print("[MCP] Initialization failed:")
         traceback.print_exc()
         return False
@@ -266,6 +236,7 @@ def configure_mcp():
 # ------------------------------------------
 # MCP startup verification
 # ------------------------------------------
+
 
 def verify_mcp_server():
     server = getattr(bpy.types, "blendermcp_server", None)
@@ -282,10 +253,7 @@ def verify_mcp_server():
         print("[MCP] Server reports running but is not serving...")
         return 1.0
 
-    print(
-        f"[MCP] Server is listening on "
-        f"{MCP_HOST}:{MCP_PORT}."
-    )
+    print(f"[MCP] Server is listening on {MCP_HOST}:{MCP_PORT}.")
 
     return None
 
@@ -293,6 +261,7 @@ def verify_mcp_server():
 # ------------------------------------------
 # Startup
 # ------------------------------------------
+
 
 def initialize():
     print(f"[Sandbox] Blender version: {bpy.app.version_string}")
@@ -308,8 +277,6 @@ def initialize():
 
     print("[Sandbox] Initialization callback finished.")
 
-    return None
-
 
 bpy.app.timers.register(
     initialize,
@@ -317,4 +284,3 @@ bpy.app.timers.register(
 )
 
 print("[Sandbox] Initialization scheduled.")
-

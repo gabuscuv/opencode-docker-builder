@@ -5,8 +5,8 @@ set -Eeuo pipefail
 export DISPLAY="${DISPLAY:-:99}"
 export HOME="${HOME:-/home/ubuntu}"
 
-BLENDER_PORT="${BLENDER_PORT:-9876}"
-BLENDER_HOST="${BLENDER_HOST:-127.0.0.1}"
+export BLENDER_PORT="${BLENDER_PORT:-9876}"
+export BLENDER_HOST="${BLENDER_HOST:-127.0.0.1}"
 RESOLUTION="${RESOLUTION:-1280x720x24}"
 
 # uv's installed tools and Python are read-only under /opt.
@@ -17,6 +17,7 @@ BLENDER_PID=""
 XVFB_PID=""
 OPENCODE_PID=""
 
+# shellcheck disable=SC2329  # called from trap-invoked cleanup()
 stop_process() {
     local pid="$1"
 
@@ -26,6 +27,7 @@ stop_process() {
     fi
 }
 
+# shellcheck disable=SC2329  # invoked via the EXIT trap below
 cleanup() {
     trap - EXIT
 
@@ -48,7 +50,7 @@ echo " OpenCode + Blender Sandbox"
 echo "=========================================="
 
 # ------------------------------------------
-# Runtime directories and OpenCode config
+# Runtime directories
 # ------------------------------------------
 
 mkdir -p \
@@ -57,13 +59,8 @@ mkdir -p \
     "${HOME}/.local/state/opencode" \
     "${UV_CACHE_DIR}"
 
-if [[ ! -f "${HOME}/.config/opencode/opencode.json" ]]; then
-    cp /opt/opencode-defaults/opencode.json \
-       "${HOME}/.config/opencode/opencode.json"
-fi
-
-# OpenCode automatically reads this global config location.
-# Do not rely on OPENCODE_CONFIG for OpenCode v2.
+# OpenCode configuration is rebuilt on every start by merge_config.py
+# (the image ENTRYPOINT). Do not copy a static default config here.
 
 # ------------------------------------------
 # NVIDIA diagnostics
@@ -81,6 +78,12 @@ fi
 # Xvfb
 # ------------------------------------------
 
+DISPLAY_NUMBER="${DISPLAY#:}"
+DISPLAY_NUMBER="${DISPLAY_NUMBER%%.*}"
+
+# Remove stale lock and socket left behind by a previous X server.
+rm -f "/tmp/.X${DISPLAY_NUMBER}-lock" "/tmp/.X11-unix/X${DISPLAY_NUMBER}"
+
 echo "[Xvfb] Starting virtual display..."
 
 Xvfb "${DISPLAY}" \
@@ -91,10 +94,7 @@ Xvfb "${DISPLAY}" \
 
 XVFB_PID=$!
 
-DISPLAY_NUMBER="${DISPLAY#:}"
-DISPLAY_NUMBER="${DISPLAY_NUMBER%%.*}"
-
-for attempt in $(seq 1 30); do
+for _attempt in $(seq 1 30); do
     if [[ -S "/tmp/.X11-unix/X${DISPLAY_NUMBER}" ]]; then
         break
     fi
@@ -135,22 +135,20 @@ echo "[MCP] Waiting for Blender socket..."
 
 MCP_READY=0
 
-for attempt in $(seq 1 60); do
+for _attempt in $(seq 1 60); do
     if ! kill -0 "${BLENDER_PID}" 2>/dev/null; then
         echo "[Blender] Blender exited unexpectedly"
         cat /tmp/blender.log
         exit 1
     fi
 
-    if BLENDER_HOST="${BLENDER_HOST}" \
-       BLENDER_PORT="${BLENDER_PORT}" \
-       python3 -c '
+    if python3 -c '
 import os
 import socket
 
 with socket.create_connection(
     (os.environ["BLENDER_HOST"], int(os.environ["BLENDER_PORT"])),
-    timeout=1
+    timeout=1,
 ):
     pass
 ' 2>/dev/null; then
@@ -181,18 +179,23 @@ echo "=========================================="
 
 cd /workspace
 
-exec opencode serve \
+opencode serve \
     --hostname 0.0.0.0 \
-    --port 4096
+    --port 4096 &
+
 OPENCODE_PID=$!
 
 # Keep this shell alive so its EXIT trap can clean up
-# Blender and Xvfb when OpenCode exits.
+# Blender and Xvfb when any supervised child exits.
+# Any child exit (including a clean exit 0) is non-zero here.
 
 set +e
-wait "${OPENCODE_PID}"
-OPENCODE_STATUS=$?
+wait -n "${OPENCODE_PID}" "${BLENDER_PID}" "${XVFB_PID}"
+WAIT_STATUS=$?
 set -e
 
-exit "${OPENCODE_STATUS}"
+if [[ "${WAIT_STATUS}" -eq 0 ]]; then
+    exit 1
+fi
 
+exit "${WAIT_STATUS}"

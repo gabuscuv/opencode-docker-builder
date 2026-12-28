@@ -1,7 +1,8 @@
+# syntax=docker/dockerfile:1
 
 # ============================================================
 # OpenCode + Blender MCP Sandbox
-# Base: Ubuntu 24.04 LTS
+# Base: Ubuntu 24.04 LTS (system python3 is Python 3.12)
 # Architecture: x86_64
 # ============================================================
 
@@ -14,12 +15,12 @@ FROM ubuntu:24.04
 ARG UID=1000
 ARG GID=1000
 
-ARG OPENCODE_VERSION=latest
+ARG OPENCODE_VERSION=2.6.7
 ARG BLENDER_VERSION=4.5.17
-ARG BLENDER_SHA256
+ARG BLENDER_SHA256=b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d
 
-ARG BLENDER_MCP_VERSION=latest
-ARG UV_VERSION=latest
+ARG BLENDER_MCP_VERSION=2.5.2
+ARG UV_VERSION=0.13.15
 
 # ------------------------------------------------------------
 # Environment
@@ -43,10 +44,13 @@ ENV BLENDER_USER_CONFIG=/home/ubuntu/.config/blender
 
 ENV DISPLAY=:99
 
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 # ------------------------------------------------------------
 # 1. System dependencies
 # ------------------------------------------------------------
 
+# hadolint ignore=DL3008
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -103,12 +107,14 @@ RUN apt-get update && \
 # 2. Prepare installation directories and permissions
 # ------------------------------------------------------------
 
-RUN id ubuntu && \
+RUN groupmod -g "${GID}" ubuntu && \
+    usermod -u "${UID}" -g "${GID}" ubuntu && \
     mkdir -p \
         /workspace \
         /opt/blender \
         /opt/scripts \
-        /opt/opencode-defaults \
+        /opt/config/shared \
+        /opt/config/blender \
         /opt/uv/tools \
         /opt/uv/python \
         /opt/uv/cache \
@@ -116,47 +122,48 @@ RUN id ubuntu && \
         /home/ubuntu/.local/share/opencode \
         /home/ubuntu/.local/state/opencode \
         /home/ubuntu/.config/blender \
-    && chown -R ubuntu:ubuntu \
+    && chown -R "${UID}:${GID}" \
         /home/ubuntu \
         /workspace
 
 # ------------------------------------------------------------
-# 3. Install OpenCode CLI
+# 3. Install OpenCode CLI (pinned)
 # ------------------------------------------------------------
 
 USER ubuntu
-RUN curl -fsSL https://opencode.ai/install | bash \
+RUN curl -fsSL https://opencode.ai/v2/install \
+        | bash -s -- --version "${OPENCODE_VERSION}" --no-modify-path \
     && opencode --version
 
 USER root
 
 # ------------------------------------------------------------
-# 4. Install uv
+# 4. Install uv (pinned)
 # ------------------------------------------------------------
 
-RUN curl -fsSL https://astral.sh/uv/install.sh \
+RUN curl -fsSL "https://astral.sh/uv/${UV_VERSION}/install.sh" \
         -o /tmp/install-uv.sh && \
-    UV_INSTALL_DIR=/usr/local/bin sh /tmp/install-uv.sh && \
+    UV_INSTALL_DIR=/usr/local/bin INSTALLER_NO_MODIFY_PATH=1 sh /tmp/install-uv.sh && \
     rm -f /tmp/install-uv.sh && \
     uv --version
 
 # ------------------------------------------------------------
-# 5. Install managed Python 3.11
+# 5. Install managed Python 3.12
 # ------------------------------------------------------------
 
 ENV UV_PYTHON_PREFERENCE=only-managed
 
-RUN uv python install 3.11 && \
-    uv python find 3.11
+RUN uv python install 3.12 && \
+    uv python find 3.12 && \
+    python3 -c 'import sys; assert sys.version_info >= (3, 12), sys.version'
 
 # ------------------------------------------------------------
-# 6. Install Blender 4.5 LTS
+# 6. Install Blender 4.5 LTS (pinned, SHA256 verified)
 # ------------------------------------------------------------
 
 RUN test -n "${BLENDER_SHA256}" || \
-        (echo "ERROR: BLENDER_SHA256 is required" && exit 1)
-
-RUN curl -fL \
+        (echo "ERROR: BLENDER_SHA256 is required" && exit 1) && \
+    curl -fL \
         "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz" \
         -o /tmp/blender.tar.xz && \
     echo "${BLENDER_SHA256}  /tmp/blender.tar.xz" | sha256sum -c - && \
@@ -168,15 +175,11 @@ RUN curl -fL \
     blender --version
 
 # ------------------------------------------------------------
-# 7. Install Blender MCP server
+# 7. Install Blender MCP server (pinned)
 # ------------------------------------------------------------
 
-RUN if [ "${BLENDER_MCP_VERSION}" = "latest" ]; then \
-        uv tool install --python 3.11 mcp-for-blender; \
-    else \
-        uv tool install --python 3.11 \
-            "mcp-for-blender==${BLENDER_MCP_VERSION}"; \
-    fi && \
+RUN uv tool install --python 3.12 \
+        "mcp-for-blender==${BLENDER_MCP_VERSION}" && \
     mcp-for-blender --help
 
 # ------------------------------------------------------------
@@ -192,55 +195,34 @@ RUN set -eux; \
     test -f "${ADDON_DIR}/blender_mcp.py"; \
     chmod -R a+rX /opt/blender
 
-
 ENV PATH="/opt/uv/bin:/opt/uv/tools/mcp-for-blender/bin:${PATH}"
 
 # ------------------------------------------------------------
-# 9. OpenCode default configuration
+# 9. Copy scripts and OpenCode config fragments
 # ------------------------------------------------------------
 
-RUN cat > /opt/opencode-defaults/opencode.json <<'EOF'
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "blender-mcp": {
-      "type": "local",
-      "command": ["mcp-for-blender"],
-      "enabled": true,
-      "environment": {
-        "BLENDER_HOST": "127.0.0.1",
-        "BLENDER_PORT": "9876",
-        "BLENDER_MCP_SAFE_MODE": "1"
-      }
-    }
-  }
-}
-EOF
+COPY dockerfiles/blender/init_blender.py /opt/scripts/init_blender.py
+COPY dockerfiles/blender/entrypoint.sh /opt/scripts/entrypoint.sh
+COPY scripts/merge_config.py /opt/scripts/merge_config.py
+COPY config/shared /opt/config/shared
+COPY config/blender /opt/config/blender
 
-# ------------------------------------------------------------
-# 10. Copy application scripts
-# ------------------------------------------------------------
-
-COPY blender/init_blender.py /opt/scripts/init_blender.py
-
-COPY scripts/entrypoint.sh /opt/scripts/entrypoint.sh
-
-RUN chmod 0555 /opt/scripts/entrypoint.sh && \
+RUN chmod 0555 /opt/scripts/entrypoint.sh /opt/scripts/merge_config.py && \
     chmod 0444 /opt/scripts/init_blender.py && \
-    chmod 0444 /opt/opencode-defaults/opencode.json && \
     chown -R root:root \
         /opt/scripts \
-        /opt/opencode-defaults \
+        /opt/config \
         /opt/blender \
-        /opt/uv
-
-RUN install -d -o 1000 -g 1000 \
-    /home/ubuntu/.local/share/opencode \
-    /home/ubuntu/.local/state/opencode \
-    /home/ubuntu/.config/blender
+        /opt/uv && \
+    find /opt/config -type d -exec chmod 0555 {} + && \
+    find /opt/config -type f -exec chmod 0444 {} + && \
+    install -d -o "${UID}" -g "${GID}" \
+        /home/ubuntu/.local/share/opencode \
+        /home/ubuntu/.local/state/opencode \
+        /home/ubuntu/.config/blender
 
 # ------------------------------------------------------------
-# 12. Runtime environment
+# 10. Runtime environment
 # ------------------------------------------------------------
 
 ENV UV_OFFLINE=1
@@ -254,7 +236,17 @@ ENV RESOLUTION=1280x720x24
 
 WORKDIR /workspace
 
+# ubuntu is mapped to ${UID}:${GID} via usermod/groupmod above.
+# hadolint ignore=DL3066
 USER ubuntu:ubuntu
 
-ENTRYPOINT ["/opt/scripts/entrypoint.sh"]
+ENTRYPOINT ["/opt/scripts/merge_config.py", \
+    "--shared", "/opt/config/shared/opencode.json", \
+    "--profile", "/opt/config/blender/opencode.json", \
+    "--assets", "/opt/config/shared", \
+    "--require-env", "OPENCODE_PASSWORD", \
+    "--require-env", "OPENCODE_API_KEY", \
+    "--require-env", "OPENCODE_MODEL", \
+    "--require-env", "OLLAMA_BASE_URL"]
 
+CMD ["/opt/scripts/entrypoint.sh"]
