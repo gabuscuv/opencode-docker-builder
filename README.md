@@ -118,6 +118,15 @@ Use the wrapper script from **any working directory**:
 
 ```sh
 ./scripts/opencode-docker --name <blender|dotnet|monogame|python> [project]
+./scripts/opencode-docker --list [--name <blender|dotnet|monogame|python>]
+```
+
+List the available project folders in each profile workspace (missing workspace directories are
+created automatically; `--name` limits the list to one profile):
+
+```sh
+./scripts/opencode-docker --list
+./scripts/opencode-docker --list --name blender
 ```
 
 Examples:
@@ -137,6 +146,8 @@ Behavior:
 1. Validates `--name` (one of `blender`, `dotnet`, `monogame`, `python`) and, when given, validates
    that `project` is one non-traversing directory name (`not ".", "..", or containing "/"`) that
    exists directly under `WORKSPACE_DIR/<profile>`. Bad names/projects exit with **code 2**.
+   `--list` lists direct project directories for all profiles (or one with `--name`), creating
+   missing profile workspace directories first; it does not start containers.
 2. Runs `docker compose up -d --wait opencode-<profile>` (starting required dependencies such as
    `squid` for Blender or one-shot `*-init` volume-ownership containers). Services do not publish
    host ports; they only `expose` `4096` on the Docker network.
@@ -144,9 +155,16 @@ Behavior:
    where `<dir>` is `/workspace` or `/workspace/<project>`. The TUI attaches inside the container
    to its own local OpenCode server (`127.0.0.1:4096` is in `NO_PROXY`).
 
-The script resolves the repo from its own path, reads `.env` from the repo root, and uses
-`--project-directory <repo>`. It respects `COMPOSE_FILE` from the environment (useful for applying
-an additional local override file); otherwise it uses `<repo>/compose.yml`.
+The script resolves the repo from its own path (following symlinks), reads `.env` from the repo
+root, and uses `--project-directory <repo>`. It embeds host defaults
+(`/srv/opencode-dockers`, `/srv/opencode-dockers/workspace`, `/srv/opencode-dockers/.env`,
+`/srv/opencode-dockers/compose.yml`) so a copy installed in `~/.local/bin/opencode-docker` works
+from any working directory. Override with `OPENCODE_DOCKER_REPO_DIR`,
+`OPENCODE_DOCKER_ENV_FILE`, `WORKSPACE_DIR`, or `COMPOSE_FILE`. Run it from `PATH` with:
+
+```sh
+PATH="$PATH:$HOME/.local/bin" opencode-docker --list
+```
 
 ### Manual Compose operations
 

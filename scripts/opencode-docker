@@ -2,11 +2,48 @@
 
 set -Eeuo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_DIR="$(dirname -- "${SCRIPT_DIR}")"
+# Embedded defaults for this host environment. Override with
+# OPENCODE_DOCKER_REPO_DIR, OPENCODE_DOCKER_ENV_FILE, WORKSPACE_DIR or COMPOSE_FILE.
+DEFAULT_REPO_DIR="/srv/opencode-dockers"
+DEFAULT_WORKSPACE_DIR="${DEFAULT_REPO_DIR}/workspace"
+DEFAULT_ENV_FILE="${DEFAULT_REPO_DIR}/.env"
+DEFAULT_COMPOSE_FILE="${DEFAULT_REPO_DIR}/compose.yml"
+
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+while [[ -L "${SCRIPT_PATH}" ]]; do
+    SCRIPT_LINK_DIR="$(cd -- "$(dirname -- "${SCRIPT_PATH}")" && pwd -P)"
+    SCRIPT_PATH="$(readlink -- "${SCRIPT_PATH}")"
+    if [[ "${SCRIPT_PATH}" != /* ]]; then
+        SCRIPT_PATH="${SCRIPT_LINK_DIR}/${SCRIPT_PATH}"
+    fi
+done
+SCRIPT_DIR="$(cd -- "$(dirname -- "${SCRIPT_PATH}")" && pwd -P)"
+DETECTED_REPO_DIR="$(dirname -- "${SCRIPT_DIR}")"
+
+if [[ -n "${OPENCODE_DOCKER_REPO_DIR:-}" ]]; then
+    REPO_DIR="${OPENCODE_DOCKER_REPO_DIR}"
+elif [[ -f "${DETECTED_REPO_DIR}/compose.yml" ]]; then
+    REPO_DIR="${DETECTED_REPO_DIR}"
+else
+    REPO_DIR="${DEFAULT_REPO_DIR}"
+fi
+
+ENV_FILE="${OPENCODE_DOCKER_ENV_FILE:-${REPO_DIR}/.env}"
+if [[ ! -f "${ENV_FILE}" && -f "${DEFAULT_ENV_FILE}" ]]; then
+    ENV_FILE="${DEFAULT_ENV_FILE}"
+fi
+
+if [[ -n "${COMPOSE_FILE:-}" ]]; then
+    COMPOSE_FILE_PATH="${COMPOSE_FILE}"
+elif [[ -f "${REPO_DIR}/compose.yml" ]]; then
+    COMPOSE_FILE_PATH="${REPO_DIR}/compose.yml"
+else
+    COMPOSE_FILE_PATH="${DEFAULT_COMPOSE_FILE}"
+fi
 
 usage() {
     echo "Usage: opencode-docker --name <blender|dotnet|monogame|python> [project]" >&2
+    echo "       opencode-docker --list [--name <blender|dotnet|monogame|python>]" >&2
 }
 
 die_usage() {
@@ -42,6 +79,7 @@ read_env_value() {
 name=""
 project=""
 has_project=0
+list_mode=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -54,6 +92,10 @@ while [[ $# -gt 0 ]]; do
         --name=*)
             [[ -z "${name}" ]] || die_usage "--name may only be given once"
             name="${1#--name=}"
+            shift
+            ;;
+        --list)
+            list_mode=1
             shift
             ;;
         -h|--help)
@@ -72,12 +114,18 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-[[ -n "${name}" ]] || die_usage "--name is required"
+if [[ "${list_mode}" -eq 1 ]]; then
+    [[ "${has_project}" -eq 0 ]] || die_usage "--list does not accept a project argument"
+else
+    [[ -n "${name}" ]] || die_usage "--name is required"
+fi
 
-case "${name}" in
-    blender|dotnet|monogame|python) ;;
-    *) die_usage "unknown profile: ${name}" ;;
-esac
+if [[ -n "${name}" ]]; then
+    case "${name}" in
+        blender|dotnet|monogame|python) ;;
+        *) die_usage "unknown profile: ${name}" ;;
+    esac
+fi
 
 if [[ "${has_project}" -eq 1 ]]; then
     [[ -n "${project}" ]] || die_usage "project name must not be empty"
@@ -88,19 +136,70 @@ fi
 
 workspace_dir="${WORKSPACE_DIR:-}"
 if [[ -z "${workspace_dir}" ]]; then
-    workspace_dir="$(read_env_value WORKSPACE_DIR "${REPO_DIR}/.env")"
+    workspace_dir="$(read_env_value WORKSPACE_DIR "${ENV_FILE}")"
 fi
-[[ -n "${workspace_dir}" ]] || die_usage "WORKSPACE_DIR is not set"
+if [[ -z "${workspace_dir}" ]]; then
+    workspace_dir="${DEFAULT_WORKSPACE_DIR}"
+fi
 
 if [[ "${workspace_dir}" != /* ]]; then
     workspace_dir="${REPO_DIR}/${workspace_dir}"
 fi
 
-profile_workspace="${workspace_dir}/${name}"
-mkdir -p -- "${profile_workspace}" || {
-    echo "opencode-docker: cannot create profile workspace: ${profile_workspace}" >&2
-    exit 1
+if command -v realpath >/dev/null 2>&1; then
+    workspace_dir="$(realpath -m -- "${workspace_dir}")"
+fi
+
+while [[ "${workspace_dir}" == */ && "${workspace_dir}" != "/" ]]; do
+    workspace_dir="${workspace_dir%/}"
+done
+
+ensure_profile_workspace() {
+    local profile="$1"
+    local dir="${workspace_dir}/${profile}"
+
+    mkdir -p -- "${dir}" || {
+        echo "opencode-docker: cannot create profile workspace: ${dir}" >&2
+        exit 1
+    }
 }
+
+list_profile() {
+    local profile="$1"
+    local dir="${workspace_dir}/${profile}"
+    local entry
+    local -a projects=()
+
+    for entry in "${dir}"/*; do
+        [[ -d "${entry}" ]] || continue
+        projects+=("${entry##*/}")
+    done
+
+    printf '%s (%s):\n' "${profile}" "${dir}"
+    if [[ ${#projects[@]} -eq 0 ]]; then
+        printf '  (no projects)\n'
+        return 0
+    fi
+
+    printf '%s\n' "${projects[@]}" | LC_ALL=C sort | sed 's/^/  /'
+}
+
+if [[ "${list_mode}" -eq 1 ]]; then
+    if [[ -n "${name}" ]]; then
+        profiles=("${name}")
+    else
+        profiles=(blender dotnet monogame python)
+    fi
+
+    for profile in "${profiles[@]}"; do
+        ensure_profile_workspace "${profile}"
+        list_profile "${profile}"
+    done
+    exit 0
+fi
+
+profile_workspace="${workspace_dir}/${name}"
+ensure_profile_workspace "${name}"
 
 if [[ "${has_project}" -eq 1 ]]; then
     [[ -d "${profile_workspace}/${project}" ]] || \
@@ -110,11 +209,11 @@ fi
 compose=(docker compose --project-directory "${REPO_DIR}")
 
 if [[ -z "${COMPOSE_FILE:-}" ]]; then
-    compose+=(-f "${REPO_DIR}/compose.yml")
+    compose+=(-f "${COMPOSE_FILE_PATH}")
 fi
 
-if [[ -f "${REPO_DIR}/.env" ]]; then
-    compose+=(--env-file "${REPO_DIR}/.env")
+if [[ -f "${ENV_FILE}" ]]; then
+    compose+=(--env-file "${ENV_FILE}")
 fi
 
 "${compose[@]}" up -d --wait "opencode-${name}"
